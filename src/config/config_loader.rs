@@ -1,5 +1,6 @@
 use std::{
     cell::RefCell,
+    collections::HashMap,
     error::Error,
     fs, io,
     path::{Path, PathBuf},
@@ -15,9 +16,45 @@ use crate::models::{
     ntix_config::NTIXConfig,
     options::{ChocoOptions, NTIXOptions, ScoopBucket, ScoopOptions, WingetOptions},
     package_entry::PackageEntry,
+    windows_feature::{WindowsFeatureEntry, resolve_feature},
 };
+use crate::package_manager::windows_features::validate_feature_name;
 
 const PACKAGE_LIST_KEYS: [&str; 3] = ["winget", "chocolatey", "scoop"];
+
+/// The tables config files contribute to. Imports add entries to these tables
+/// in place, and the root config's returned table is merged into them.
+#[derive(Clone)]
+struct ConfigTables {
+    options: Table,
+    pkgs: Table,
+    config_files: Table,
+    windows_features: Table,
+}
+
+impl ConfigTables {
+    fn new(lua: &Lua) -> mlua::Result<Self> {
+        let pkgs = lua.create_table()?;
+        for key in PACKAGE_LIST_KEYS {
+            pkgs.set(key, lua.create_table()?)?;
+        }
+        Ok(Self {
+            options: lua.create_table()?,
+            pkgs,
+            config_files: lua.create_table()?,
+            windows_features: lua.create_table()?,
+        })
+    }
+
+    fn install_globals(&self, lua: &Lua) -> mlua::Result<()> {
+        let globals = lua.globals();
+        globals.set("options", &self.options)?;
+        globals.set("pkgs", &self.pkgs)?;
+        globals.set("configFiles", &self.config_files)?;
+        globals.set("windowsFeatures", &self.windows_features)?;
+        Ok(())
+    }
+}
 
 static DEFAULT_CONFIG_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
     dirs::home_dir()
@@ -39,6 +76,13 @@ return {
     -- separator (not "\"). Both forms are understood at runtime.
     -- configFiles = {
     --   ["C:/Users/you/AppData/Roaming/app/settings.toml"] = "configs/settings.toml",
+    -- }
+    -- Optional: manage Windows optional features.
+    -- Use true to enable a feature, false to disable it. Short aliases work too.
+    -- windowsFeatures = {
+    --   hyperv = true,
+    --   openssh = true,
+    --   ["Microsoft-Windows-Subsystem-Linux"] = true,
     -- }
 }
 "#;
@@ -91,25 +135,11 @@ pub fn load_from_string(
         pkg.set("path", format!("{};{}/?.lua", current_path, root_dir_str))?;
     }
 
-    let global_options = state.create_table()?;
-    let global_pkgs = state.create_table()?;
-    let global_config_files = state.create_table()?;
-    for key in PACKAGE_LIST_KEYS {
-        global_pkgs.set(key, state.create_table()?)?;
-    }
-    state.globals().set("options", &global_options)?;
-    state.globals().set("pkgs", &global_pkgs)?;
-    state.globals().set("configFiles", &global_config_files)?;
+    let tables = ConfigTables::new(&state)?;
+    tables.install_globals(&state)?;
 
     let import_root = ImportNodeBuilder::new(&config_path);
-    register_import_function(
-        &state,
-        &full_config_path,
-        &global_options,
-        &global_pkgs,
-        &global_config_files,
-        Rc::clone(&import_root),
-    )?;
+    register_import_function(&state, &full_config_path, &tables, Rc::clone(&import_root))?;
 
     let result = state.load(lua_script).eval::<MultiValue>();
 
@@ -129,20 +159,20 @@ pub fn load_from_string(
     if let Value::Table(root_table) = &first_result {
         let had_options = root_table.contains_key("options")?;
         let had_pkgs = root_table.contains_key("pkgs")?;
-        merge_returned_table(
-            &state,
-            &global_options,
-            &global_pkgs,
-            &global_config_files,
-            root_table,
-        )?;
+        merge_returned_table(&state, &tables, root_table)?;
         if had_options {
-            root_table.set("options", &global_options)?;
+            root_table.set("options", &tables.options)?;
         }
         if had_pkgs {
-            root_table.set("pkgs", &global_pkgs)?;
+            root_table.set("pkgs", &tables.pkgs)?;
         }
-        root_table.set("configFiles", &global_config_files)?;
+        root_table.set("configFiles", &tables.config_files)?;
+        match root_table.get::<Value>("windowsFeatures")? {
+            Value::Nil | Value::Table(_) => {
+                root_table.set("windowsFeatures", &tables.windows_features)?;
+            }
+            _ => {}
+        }
     }
 
     let config = parse_config(first_result, config_path.clone())?;
@@ -163,9 +193,7 @@ pub fn load_from_string(
 fn register_import_function(
     lua: &Lua,
     root_config_path: &Path,
-    global_options: &Table,
-    global_pkgs: &Table,
-    global_config_files: &Table,
+    tables: &ConfigTables,
     import_root: ImportNodeBuilderRef,
 ) -> mlua::Result<()> {
     let directory_stack: Rc<RefCell<Vec<PathBuf>>> = Rc::new(RefCell::new(vec![
@@ -178,9 +206,7 @@ fn register_import_function(
         Rc::new(RefCell::new(vec![Rc::clone(&import_root)]));
 
     let root_config_path_c = root_config_path.to_path_buf();
-    let global_options_c = global_options.clone();
-    let global_pkgs_c = global_pkgs.clone();
-    let global_config_files_c = global_config_files.clone();
+    let tables_c = tables.clone();
     let directory_stack_c = Rc::clone(&directory_stack);
     let node_stack_c = Rc::clone(&node_stack);
 
@@ -264,7 +290,7 @@ fn register_import_function(
             node_stack_c.borrow_mut().push(Rc::clone(&child_node));
 
             // Nested import() calls made while this script runs merge into
-            // global_options/global_pkgs as their own side effect.
+            // the shared tables as their own side effect.
             let result = lua.load(&script).eval::<MultiValue>();
 
             directory_stack_c.borrow_mut().pop();
@@ -273,13 +299,7 @@ fn register_import_function(
             let import_results = result?;
 
             if let Some(Value::Table(returned)) = import_results.into_iter().next() {
-                merge_returned_table(
-                    lua,
-                    &global_options_c,
-                    &global_pkgs_c,
-                    &global_config_files_c,
-                    &returned,
-                )?;
+                merge_returned_table(lua, &tables_c, &returned)?;
             }
         }
 
@@ -289,25 +309,19 @@ fn register_import_function(
     lua.globals().set("import", import_fn)
 }
 
-fn merge_returned_table(
-    lua: &Lua,
-    global_options: &Table,
-    global_pkgs: &Table,
-    global_config_files: &Table,
-    returned: &Table,
-) -> mlua::Result<()> {
+fn merge_returned_table(lua: &Lua, tables: &ConfigTables, returned: &Table) -> mlua::Result<()> {
     if let Ok(Value::Table(returned_options)) = returned.get::<Value>("options") {
-        deep_merge_table(global_options, &returned_options)?;
+        deep_merge_table(&tables.options, &returned_options)?;
     }
 
     if let Ok(Value::Table(returned_pkgs)) = returned.get::<Value>("pkgs") {
         for key in PACKAGE_LIST_KEYS {
             if let Ok(Value::Table(sub_table)) = returned_pkgs.get::<Value>(key) {
-                let target = match global_pkgs.get::<Value>(key)? {
+                let target = match tables.pkgs.get::<Value>(key)? {
                     Value::Table(t) => t,
                     _ => {
                         let t = lua.create_table()?;
-                        global_pkgs.set(key, t.clone())?;
+                        tables.pkgs.set(key, t.clone())?;
                         t
                     }
                 };
@@ -317,14 +331,16 @@ fn merge_returned_table(
     }
 
     if let Ok(Value::Table(returned_config_files)) = returned.get::<Value>("configFiles") {
-        deep_merge_table(global_config_files, &returned_config_files)?;
+        deep_merge_table(&tables.config_files, &returned_config_files)?;
+    }
+
+    if let Ok(Value::Table(returned_features)) = returned.get::<Value>("windowsFeatures") {
+        deep_merge_table(&tables.windows_features, &returned_features)?;
     }
 
     Ok(())
 }
 
-/// Recursively merges `source` into `target`.
-/// Nested tables are merged key-by-key; scalars overwrite.
 fn deep_merge_table(target: &Table, source: &Table) -> mlua::Result<()> {
     for pair in source.clone().pairs::<Value, Value>() {
         let (key, value) = pair?;
@@ -430,14 +446,64 @@ fn parse_config(result: mlua::Value, config_path: PathBuf) -> Result<NTIXConfig,
         }
     };
 
+    let windows_features = match table.get::<Value>("windowsFeatures")? {
+        Value::Table(t) => read_windows_features(&t)?,
+        Value::Nil => Vec::new(),
+        other => {
+            return Err(format!(
+                "Config error: 'windowsFeatures' must be a table keyed by feature name (got {}): {}",
+                other.type_name(),
+                config_path.display()
+            )
+            .into());
+        }
+    };
+
     Ok(NTIXConfig {
         options,
         winget_packages: read_package_list(&pkgs, "winget")?,
         choco_packages: read_package_list(&pkgs, "chocolatey")?,
         scoop_packages: read_package_list(&pkgs, "scoop")?,
         config_files,
+        windows_features,
         imports: Vec::new(),
     })
+}
+
+fn read_windows_features(table: &Table) -> mlua::Result<Vec<WindowsFeatureEntry>> {
+    let mut entries = Vec::new();
+    let mut seen: HashMap<String, String> = HashMap::new();
+
+    for pair in table.clone().pairs::<Value, Value>() {
+        let (key, value) = pair?;
+
+        let Value::String(key_str) = key else {
+            continue;
+        };
+        let key_str = key_str.to_str()?.to_string();
+
+        let Value::Boolean(enabled) = value else {
+            return Err(mlua::Error::RuntimeError(format!(
+                "Config error: windowsFeatures entry '{key_str}' must be true or false"
+            )));
+        };
+
+        for name in resolve_feature(&key_str) {
+            validate_feature_name(&name)
+                .map_err(|e| mlua::Error::RuntimeError(format!("Config error: {e}")))?;
+
+            let lower = name.to_ascii_lowercase();
+            if let Some(previous) = seen.get(&lower) {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "Config error: windowsFeatures '{previous}' and '{key_str}' both set feature '{name}'"
+                )));
+            }
+            seen.insert(lower, key_str.clone());
+            entries.push(WindowsFeatureEntry { name, enabled });
+        }
+    }
+
+    Ok(entries)
 }
 
 fn read_config_files(table: &Table, config_path: &Path) -> mlua::Result<Vec<ConfigFileEntry>> {
@@ -497,33 +563,28 @@ fn read_options(options: &Table) -> mlua::Result<NTIXOptions> {
     let mut winget = WingetOptions::default();
     if let Value::Table(t) = options.get::<Value>("winget")? {
         winget = WingetOptions {
-            enable: read_bool(&t.get::<Value>("enable")?, winget.enable),
-            accept_agreement: read_bool(
-                &t.get::<Value>("acceptAgreements")?,
-                winget.accept_agreement,
-            ),
-            silent: read_bool(&t.get::<Value>("silent")?, winget.silent),
-            disable_interactivity: read_bool(
-                &t.get::<Value>("disableInteractivity")?,
+            enable: bool_field(&t, "enable", winget.enable)?,
+            accept_agreement: bool_field(&t, "acceptAgreements", winget.accept_agreement)?,
+            silent: bool_field(&t, "silent", winget.silent)?,
+            disable_interactivity: bool_field(
+                &t,
+                "disableInteractivity",
                 winget.disable_interactivity,
-            ),
+            )?,
         };
     }
 
     let mut choco = ChocoOptions::default();
     if let Value::Table(t) = options.get::<Value>("chocolatey")? {
         choco = ChocoOptions {
-            enable: read_bool(&t.get::<Value>("enable")?, choco.enable),
-            yes: read_bool(&t.get::<Value>("yes")?, choco.yes),
-            force: read_bool(&t.get::<Value>("force")?, choco.force),
-            ignore_dependencies: read_bool(
-                &t.get::<Value>("ignoreDependencies")?,
-                choco.ignore_dependencies,
-            ),
-            allow_downgrade: read_bool(&t.get::<Value>("allowDowngrade")?, choco.allow_downgrade),
-            skip_power_shell: read_bool(&t.get::<Value>("skipPowerShell")?, choco.skip_power_shell),
-            params: read_string(&t.get::<Value>("params")?, choco.params.clone()),
-            pre: read_bool(&t.get::<Value>("pre")?, choco.pre),
+            enable: bool_field(&t, "enable", choco.enable)?,
+            yes: bool_field(&t, "yes", choco.yes)?,
+            force: bool_field(&t, "force", choco.force)?,
+            ignore_dependencies: bool_field(&t, "ignoreDependencies", choco.ignore_dependencies)?,
+            allow_downgrade: bool_field(&t, "allowDowngrade", choco.allow_downgrade)?,
+            skip_power_shell: bool_field(&t, "skipPowerShell", choco.skip_power_shell)?,
+            params: string_field(&t, "params", choco.params.clone())?,
+            pre: bool_field(&t, "pre", choco.pre)?,
         };
     }
 
@@ -558,13 +619,13 @@ fn read_options(options: &Table) -> mlua::Result<NTIXOptions> {
         }
 
         scoop = ScoopOptions {
-            enable: read_bool(&t.get::<Value>("enable")?, scoop.enable),
+            enable: bool_field(&t, "enable", scoop.enable)?,
             buckets,
-            global: read_bool(&t.get::<Value>("global")?, scoop.global),
-            independent: read_bool(&t.get::<Value>("independent")?, scoop.independent),
-            no_cache: read_bool(&t.get::<Value>("noCache")?, scoop.no_cache),
-            skip_hash_check: read_bool(&t.get::<Value>("skipHashCheck")?, scoop.skip_hash_check),
-            arch: read_string(&t.get::<Value>("arch")?, scoop.arch.clone()),
+            global: bool_field(&t, "global", scoop.global)?,
+            independent: bool_field(&t, "independent", scoop.independent)?,
+            no_cache: bool_field(&t, "noCache", scoop.no_cache)?,
+            skip_hash_check: bool_field(&t, "skipHashCheck", scoop.skip_hash_check)?,
+            arch: string_field(&t, "arch", scoop.arch.clone())?,
         };
     }
 
@@ -575,18 +636,22 @@ fn read_options(options: &Table) -> mlua::Result<NTIXOptions> {
     })
 }
 
-fn read_bool(value: &Value, fallback: bool) -> bool {
-    match value {
-        Value::Boolean(b) => *b,
+fn bool_field(table: &Table, key: &str, fallback: bool) -> mlua::Result<bool> {
+    Ok(match table.get::<Value>(key)? {
+        Value::Boolean(b) => b,
         _ => fallback,
-    }
+    })
 }
 
-fn read_string(value: &Value, fallback: Option<String>) -> Option<String> {
-    match value {
+fn string_field(
+    table: &Table,
+    key: &str,
+    fallback: Option<String>,
+) -> mlua::Result<Option<String>> {
+    Ok(match table.get::<Value>(key)? {
         Value::String(s) => s.to_str().ok().map(|s| s.to_string()).or(fallback),
         _ => fallback,
-    }
+    })
 }
 
 fn read_package_list(pkgs: &Table, key: &str) -> mlua::Result<Vec<PackageEntry>> {

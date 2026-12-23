@@ -1,6 +1,5 @@
 use std::fmt;
 
-/// The package managers ntix can operate on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageManager {
     Winget,

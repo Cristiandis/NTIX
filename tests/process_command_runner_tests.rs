@@ -11,10 +11,12 @@ async fn run_output_captures_stdout() {
 }
 
 #[tokio::test]
-async fn run_output_with_combine_stderr() {
+async fn run_output_captures_stderr_only_when_combined() {
     let runner = ProcessCommandRunner;
-    let out = runner.run_output("echo both", true).await;
-    assert_eq!(out, "both");
+    let combined = runner.run_output("echo err 1>&2", true).await;
+    assert_eq!(combined, "err");
+    let separated = runner.run_output("echo err 1>&2", false).await;
+    assert_eq!(separated, "");
 }
 
 #[tokio::test]

@@ -11,7 +11,7 @@ use ntix_rs::models::{import_node::ImportNode, ntix_config::NTIXConfig, state::S
 use ntix_rs::package_manager::probes::Probes;
 use ntix_rs::state_management::state_service;
 use ntix_rs::{diff, process_helper};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -73,6 +73,14 @@ async fn resolve_and_compute(
     if no_gc {
         diff.to_remove.clear();
         diff.buckets_to_remove.clear();
+        let orphan_features: HashSet<String> = diff
+            .features_no_longer_managed
+            .iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        diff.features_to_disable
+            .retain(|name| !orphan_features.contains(&name.to_ascii_lowercase()));
+        diff.features_no_longer_managed.clear();
     }
 
     print_diff_tree(&config_file_name, &config, &diff, apply_config);
@@ -181,6 +189,16 @@ pub fn state_cmd() -> Result<i32, Box<dyn std::error::Error>> {
         }
     }
 
+    if !state.windows_features.is_empty() {
+        println!("  {}", "windows features:".bold());
+        let mut features: Vec<_> = state.windows_features.iter().collect();
+        features.sort_by(|a, b| a.0.cmp(b.0));
+        for (name, enabled) in features {
+            let status = if *enabled { "enabled" } else { "disabled" };
+            println!("    {}", format!("{name} ({status})").white());
+        }
+    }
+
     Ok(0)
 }
 
@@ -201,19 +219,7 @@ fn source_color(source: PackageManager, text: &str) -> colored::ColoredString {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Section {
-    Imports,
-    ToInstall,
-    ToUpgrade,
-    ToAdopt,
-    ToUntracked,
-    ToSkip,
-    BucketsToAdd,
-    BucketsToRemove,
-    ToRemove,
-    ConfigFiles,
-}
+type SectionRenderer<'a> = Box<dyn Fn(bool) + 'a>;
 
 fn print_diff_tree(
     config_file_name: &str,
@@ -221,164 +227,164 @@ fn print_diff_tree(
     diff: &DiffResult,
     apply_config: bool,
 ) {
-    let sections = [
-        (Section::Imports, !config.imports.is_empty()),
-        (Section::ToInstall, !diff.to_install.is_empty()),
-        (Section::ToUpgrade, !diff.to_upgrade.is_empty()),
-        (Section::ToAdopt, !diff.to_adopt.is_empty()),
-        (Section::ToUntracked, !diff.to_untracked.is_empty()),
-        (Section::ToSkip, !diff.to_skip.is_empty()),
-        (Section::BucketsToAdd, !diff.buckets_to_add.is_empty()),
-        (Section::BucketsToRemove, !diff.buckets_to_remove.is_empty()),
-        (Section::ToRemove, !diff.to_remove.is_empty()),
-        (
-            Section::ConfigFiles,
-            apply_config
-                && (!diff.config_files_to_create.is_empty()
-                    || !diff.config_files_to_update.is_empty()
-                    || !diff.config_files_no_longer_managed.is_empty()),
-        ),
-    ];
-    let last_present = sections.iter().rposition(|(_, present)| *present);
+    let mut sections: Vec<SectionRenderer<'_>> = Vec::new();
 
-    println!("{}", config_file_name.bold());
-
-    for (i, (section, present)) in sections.iter().enumerate() {
-        if *present {
-            render_section(config, diff, *section, Some(i) == last_present);
-        }
-    }
-
-    let has_action = !diff.is_empty();
-    if !has_action {
-        println!("{}", "Nothing to do.".dimmed());
-    }
-}
-
-fn render_section(config: &NTIXConfig, diff: &DiffResult, section: Section, is_last: bool) {
-    match section {
-        Section::Imports => {
+    if !config.imports.is_empty() {
+        sections.push(Box::new(|is_last| {
             println!(
                 "{}",
                 tree_branch("", is_last) + &"imports".dimmed().to_string()
             );
             print_import_children(&config.imports, &tree_continuation("", is_last));
-        }
-        Section::ToInstall => {
-            println!(
-                "{}",
-                tree_branch("", is_last)
-                    + &format!("\u{2191} To install ({})", diff.to_install.len())
-                        .green()
-                        .to_string()
-            );
-            print_grouped(
+        }));
+    }
+    if !diff.to_install.is_empty() {
+        sections.push(Box::new(|is_last| {
+            print_package_section(
                 &diff.to_install,
+                &format!("\u{2191} To install ({})", diff.to_install.len()),
+                |s: String| s.green(),
                 VersionStyle::Paren,
-                &tree_continuation("", is_last),
+                is_last,
             );
-        }
-        Section::ToUpgrade => {
-            println!(
-                "{}",
-                tree_branch("", is_last)
-                    + &format!("\u{2191} To upgrade ({})", diff.to_upgrade.len())
-                        .yellow()
-                        .to_string()
-            );
-            print_grouped(
+        }));
+    }
+    if !diff.to_upgrade.is_empty() {
+        sections.push(Box::new(|is_last| {
+            print_package_section(
                 &diff.to_upgrade,
+                &format!("\u{2191} To upgrade ({})", diff.to_upgrade.len()),
+                |s: String| s.yellow(),
                 VersionStyle::Arrow,
-                &tree_continuation("", is_last),
+                is_last,
             );
-        }
-        Section::ToAdopt => {
-            println!(
-                "{}",
-                tree_branch("", is_last)
-                    + &format!("\u{271a} To adopt ({})", diff.to_adopt.len())
-                        .cyan()
-                        .to_string()
-            );
-            print_grouped(
+        }));
+    }
+    if !diff.to_adopt.is_empty() {
+        sections.push(Box::new(|is_last| {
+            print_package_section(
                 &diff.to_adopt,
+                &format!("\u{271a} To adopt ({})", diff.to_adopt.len()),
+                |s: String| s.cyan(),
                 VersionStyle::Paren,
-                &tree_continuation("", is_last),
+                is_last,
             );
-        }
-        Section::ToSkip => {
-            println!(
-                "{}",
-                tree_branch("", is_last)
-                    + &format!("\u{2713} Already managed ({})", diff.to_skip.len())
-                        .dimmed()
-                        .to_string()
-            );
-        }
-        Section::ToUntracked => {
-            println!(
-                "{}",
-                tree_branch("", is_last)
-                    + &format!(
-                        "\u{2713} Installed, not managed ({})",
-                        diff.to_untracked.len()
-                    )
-                    .dimmed()
-                    .to_string()
-            );
-            print_grouped(
+        }));
+    }
+    if !diff.to_untracked.is_empty() {
+        sections.push(Box::new(|is_last| {
+            print_package_section(
                 &diff.to_untracked,
+                &format!(
+                    "\u{2713} Installed, not managed ({})",
+                    diff.to_untracked.len()
+                ),
+                |s: String| s.dimmed(),
                 VersionStyle::Paren,
-                &tree_continuation("", is_last),
+                is_last,
             );
-        }
-        Section::BucketsToAdd => {
-            println!(
-                "{}",
-                tree_branch("", is_last)
-                    + &format!("\u{2191} Buckets to add ({})", diff.buckets_to_add.len())
-                        .green()
-                        .to_string()
+        }));
+    }
+    if !diff.to_skip.is_empty() {
+        sections.push(Box::new(|is_last| {
+            print_header(
+                &format!("\u{2713} Already managed ({})", diff.to_skip.len()),
+                |s: String| s.dimmed(),
+                is_last,
+            );
+        }));
+    }
+    if !diff.buckets_to_add.is_empty() {
+        sections.push(Box::new(|is_last| {
+            print_header(
+                &format!("\u{2191} Buckets to add ({})", diff.buckets_to_add.len()),
+                |s: String| s.green(),
+                is_last,
             );
             print_buckets(&diff.buckets_to_add, is_last);
-        }
-        Section::BucketsToRemove => {
-            println!(
-                "{}",
-                tree_branch("", is_last)
-                    + &format!(
-                        "\u{2193} Buckets to remove ({})",
-                        diff.buckets_to_remove.len()
-                    )
-                    .red()
-                    .to_string()
+        }));
+    }
+    if !diff.buckets_to_remove.is_empty() {
+        sections.push(Box::new(|is_last| {
+            print_header(
+                &format!(
+                    "\u{2193} Buckets to remove ({})",
+                    diff.buckets_to_remove.len()
+                ),
+                |s: String| s.red(),
+                is_last,
             );
             print_buckets(&diff.buckets_to_remove, is_last);
-        }
-        Section::ToRemove => {
-            println!(
-                "{}",
-                tree_branch("", is_last)
-                    + &format!("\u{2717} Orphans ({})", diff.to_remove.len())
-                        .red()
-                        .to_string()
+        }));
+    }
+    if !diff.features_to_enable.is_empty() {
+        sections.push(Box::new(|is_last| {
+            print_header(
+                &format!(
+                    "\u{2191} Features to enable ({})",
+                    diff.features_to_enable.len()
+                ),
+                |s: String| s.green(),
+                is_last,
             );
-            print_grouped(
+            print_feature_names(&diff.features_to_enable, is_last);
+        }));
+    }
+    if !diff.features_to_disable.is_empty() {
+        sections.push(Box::new(|is_last| {
+            print_header(
+                &format!(
+                    "\u{2193} Features to disable ({})",
+                    diff.features_to_disable.len()
+                ),
+                |s: String| s.red(),
+                is_last,
+            );
+            print_feature_names(&diff.features_to_disable, is_last);
+        }));
+    }
+    if !diff.features_to_track.is_empty() {
+        sections.push(Box::new(|is_last| {
+            let names: Vec<String> = diff
+                .features_to_track
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect();
+            print_header(
+                &format!(
+                    "\u{2713} Features to track ({})",
+                    diff.features_to_track.len()
+                ),
+                |s: String| s.yellow(),
+                is_last,
+            );
+            print_feature_names(&names, is_last);
+        }));
+    }
+    if !diff.to_remove.is_empty() {
+        sections.push(Box::new(|is_last| {
+            print_package_section(
                 &diff.to_remove,
+                &format!("\u{2717} Orphans ({})", diff.to_remove.len()),
+                |s: String| s.red(),
                 VersionStyle::None,
-                &tree_continuation("", is_last),
+                is_last,
             );
-        }
-        Section::ConfigFiles => {
+        }));
+    }
+    if apply_config
+        && (!diff.config_files_to_create.is_empty()
+            || !diff.config_files_to_update.is_empty()
+            || !diff.config_files_no_longer_managed.is_empty())
+    {
+        sections.push(Box::new(|is_last| {
             let total = diff.config_files_to_create.len()
                 + diff.config_files_to_update.len()
                 + diff.config_files_no_longer_managed.len();
-            println!(
-                "{}",
-                tree_branch("", is_last)
-                    + &format!("\u{2691} Config files ({total})")
-                        .white()
-                        .to_string()
+            print_header(
+                &format!("\u{2691} Config files ({total})"),
+                |s: String| s.white(),
+                is_last,
             );
             let prefix = tree_continuation("", is_last);
             for entry in &diff.config_files_to_create {
@@ -409,7 +415,53 @@ fn render_section(config: &NTIXConfig, diff: &DiffResult, section: Section, is_l
                     " ".to_string() + dest.as_str()
                 );
             }
-        }
+        }));
+    }
+
+    println!("{}", config_file_name.bold());
+
+    let total = sections.len();
+    for (i, render) in sections.iter().enumerate() {
+        render(i + 1 == total);
+    }
+
+    if diff.is_empty() {
+        println!("{}", "Nothing to do.".dimmed());
+    }
+}
+
+fn print_header<F>(label: &str, color: F, is_last: bool)
+where
+    F: Fn(String) -> colored::ColoredString,
+{
+    println!(
+        "{}",
+        tree_branch("", is_last) + &color(label.to_string()).to_string()
+    );
+}
+
+fn print_package_section<F>(
+    packages: &[PackageSpec],
+    label: &str,
+    color: F,
+    style: VersionStyle,
+    is_last: bool,
+) where
+    F: Fn(String) -> colored::ColoredString,
+{
+    print_header(label, color, is_last);
+    print_grouped(packages, style, &tree_continuation("", is_last));
+}
+
+fn print_feature_names(names: &[String], is_last: bool) {
+    let mut sorted: Vec<&String> = names.iter().collect();
+    sorted.sort();
+    for (j, name) in sorted.iter().enumerate() {
+        println!(
+            "{}{}",
+            tree_branch(&tree_continuation("", is_last), j + 1 == sorted.len()),
+            name.white()
+        );
     }
 }
 

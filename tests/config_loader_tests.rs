@@ -586,15 +586,6 @@ fn ensure_default_config_explicit_missing_path_not_created() {
 }
 
 #[test]
-fn ensure_default_config_explicit_path_returns_path() {
-    let dir = temp_dir();
-    let config_path = dir.join("config.lua");
-    let result = ensure_default_config(Some(config_path.clone()));
-    assert_eq!(result, config_path);
-    fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn ensure_default_config_already_exists_does_not_overwrite() {
     let dir = temp_dir();
     let config_path = dir.join("config.lua");

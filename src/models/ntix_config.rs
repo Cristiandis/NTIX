@@ -1,5 +1,6 @@
 use crate::models::{
     config_file::ConfigFileEntry, import_node::ImportNode, package_entry::PackageEntry,
+    windows_feature::WindowsFeatureEntry,
 };
 
 use super::options::NTIXOptions;
@@ -12,6 +13,7 @@ pub struct NTIXConfig {
     pub choco_packages: Vec<PackageEntry>,
     pub scoop_packages: Vec<PackageEntry>,
     pub config_files: Vec<ConfigFileEntry>,
+    pub windows_features: Vec<WindowsFeatureEntry>,
     pub imports: Vec<ImportNode>,
 }
 

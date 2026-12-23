@@ -6,4 +6,5 @@ pub mod probes;
 pub mod process_command_runner;
 pub mod scoop_ops;
 pub mod table_parser;
+pub mod windows_features;
 pub mod winget_ops;

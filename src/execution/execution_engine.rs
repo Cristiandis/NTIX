@@ -5,10 +5,11 @@ use crate::models::{
     options::NTIXOptions, package_manager::PackageManager, package_spec::PackageSpec, state::State,
 };
 use crate::package_manager::{
-    choco_ops, command_builder,
+    command_builder,
     command_runner::{CommandRunner, LineCallback},
+    package_manager_detector,
     process_command_runner::ProcessCommandRunner,
-    scoop_ops, winget_ops,
+    windows_features,
 };
 use crate::state_management::state_service;
 
@@ -42,12 +43,9 @@ async fn installed_state(
     source: PackageManager,
     id: &str,
 ) -> Option<bool> {
-    let packages = match source {
-        PackageManager::Winget => winget_ops::get_installed_packages(cmd).await,
-        PackageManager::Chocolatey => choco_ops::get_installed_packages(cmd).await,
-        PackageManager::Scoop => scoop_ops::get_installed_packages(cmd).await,
-    }
-    .ok()?;
+    let packages = package_manager_detector::get_installed_packages_for(source, cmd)
+        .await
+        .ok()?;
     Some(packages.keys().any(|k| k.eq_ignore_ascii_case(id)))
 }
 
@@ -70,7 +68,11 @@ fn build_package_command(
                 pkg.version.as_deref(),
                 options.winget,
             ),
-            Operation::Upgrade => command_builder::build_winget_upgrade(&pkg.id, options.winget),
+            Operation::Upgrade => command_builder::build_winget_upgrade(
+                &pkg.id,
+                pkg.version.as_deref(),
+                options.winget,
+            ),
             Operation::Remove => command_builder::build_winget_uninstall(&pkg.id, options.winget),
         },
         PackageManager::Chocolatey => match operation {
@@ -79,9 +81,11 @@ fn build_package_command(
                 pkg.version.as_deref(),
                 options.chocolatey.clone(),
             ),
-            Operation::Upgrade => {
-                command_builder::build_choco_upgrade(&pkg.id, options.chocolatey.clone())
-            }
+            Operation::Upgrade => command_builder::build_choco_upgrade(
+                &pkg.id,
+                pkg.version.as_deref(),
+                options.chocolatey.clone(),
+            ),
             Operation::Remove => {
                 command_builder::build_choco_uninstall(&pkg.id, options.chocolatey.clone())
             }
@@ -160,6 +164,10 @@ pub async fn apply_diff(
     let mut all_ok = true;
 
     if options.scoop.enable && !apply_buckets(cmd, state, state_path, diff, &output).await {
+        all_ok = false;
+    }
+
+    if !apply_features(cmd, state, state_path, diff, stop_on_failure, &output).await {
         all_ok = false;
     }
 
@@ -270,8 +278,6 @@ fn apply_config_files(
     }
 }
 
-/// Creates the parent directory of `dest` if it exists and is not the
-/// filesystem root. Returns an error message on failure.
 fn ensure_parent_dir(dest: &Path) -> Result<(), String> {
     let Some(parent) = dest.parent() else {
         return Ok(());
@@ -280,6 +286,81 @@ fn ensure_parent_dir(dest: &Path) -> Result<(), String> {
         return Ok(());
     }
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())
+}
+
+/// Enables/disables Windows optional features and keeps the tracked feature
+/// state in sync. Features removed from the config are disabled on the system
+/// (when tracked as enabled) and dropped from state.
+async fn apply_features(
+    cmd: &dyn CommandRunner,
+    state: &mut State,
+    state_path: &Path,
+    diff: &DiffResult,
+    stop_on_failure: bool,
+    output: &Output<'_>,
+) -> bool {
+    let mut all_ok = true;
+    let silent = Output::default();
+
+    let operations = diff
+        .features_to_enable
+        .iter()
+        .map(|name| (name, true))
+        .chain(diff.features_to_disable.iter().map(|name| (name, false)));
+
+    for (name, enable) in operations {
+        let (progress_verb, failure_verb) = if enable {
+            ("Enabling", "enable")
+        } else {
+            ("Disabling", "disable")
+        };
+        if let Some(cb) = output.line {
+            cb(&format!("{progress_verb} Windows feature: {name}..."));
+        }
+
+        let build_result = if enable {
+            windows_features::build_enable_feature(name)
+        } else {
+            windows_features::build_disable_feature(name)
+        };
+
+        if run_built_command(cmd, build_result, &silent).await {
+            state.windows_features.insert(name.clone(), enable);
+            save_state_or_warn(state, state_path, output.error);
+        } else {
+            if let Some(cb) = output.error {
+                cb(&format!("Failed to {failure_verb} Windows feature: {name}"));
+            }
+            all_ok = false;
+            if stop_on_failure {
+                return false;
+            }
+        }
+    }
+
+    if !diff.features_to_track.is_empty() {
+        for (name, enabled) in &diff.features_to_track {
+            state.windows_features.insert(name.clone(), *enabled);
+        }
+        save_state_or_warn(state, state_path, output.error);
+    }
+
+    if !diff.features_no_longer_managed.is_empty() {
+        for name in &diff.features_no_longer_managed {
+            let still_enabled = state
+                .windows_features
+                .iter()
+                .any(|(key, enabled)| key.eq_ignore_ascii_case(name) && *enabled);
+            if !still_enabled {
+                state
+                    .windows_features
+                    .retain(|key, _| !key.eq_ignore_ascii_case(name));
+            }
+        }
+        save_state_or_warn(state, state_path, output.error);
+    }
+
+    all_ok
 }
 
 async fn apply_buckets(
