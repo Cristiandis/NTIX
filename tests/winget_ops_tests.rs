@@ -76,6 +76,29 @@ async fn package_exists_returns_false_when_id_absent() {
 }
 
 #[tokio::test]
+async fn latest_matching_version_parses_show_versions() {
+    let mut runner = MockCommandRunner::new();
+    runner.output_responses.insert(
+        "winget show --id mpkg".to_string(),
+        "Found mpkg [mpkg]\nFound 3 versions available:\n18.0.0\n18.2.5\n19.1.0\n".to_string(),
+    );
+
+    let result = winget_ops::latest_matching_version(&runner, "mpkg", "18.*")
+        .await
+        .unwrap();
+    assert_eq!(result, Some("18.2.5".to_string()));
+}
+
+#[tokio::test]
+async fn latest_matching_version_errors_on_empty_output() {
+    let runner = MockCommandRunner::new();
+    let err = winget_ops::latest_matching_version(&runner, "mpkg", "18.*")
+        .await
+        .unwrap_err();
+    assert!(err.contains("No versions found"), "got: {err}");
+}
+
+#[tokio::test]
 async fn is_installed_returns_true_when_version_output() {
     let mut runner = MockCommandRunner::new();
     runner

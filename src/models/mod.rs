@@ -9,4 +9,5 @@ pub mod package_entry;
 pub mod package_manager;
 pub mod package_spec;
 pub mod state;
+pub mod version_pattern;
 pub mod windows_feature;

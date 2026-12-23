@@ -68,7 +68,11 @@ fn build_package_command(
                 pkg.version.as_deref(),
                 options.winget,
             ),
-            Operation::Upgrade => command_builder::build_winget_upgrade(&pkg.id, options.winget),
+            Operation::Upgrade => command_builder::build_winget_upgrade(
+                &pkg.id,
+                pkg.version.as_deref(),
+                options.winget,
+            ),
             Operation::Remove => command_builder::build_winget_uninstall(&pkg.id, options.winget),
         },
         PackageManager::Chocolatey => match operation {
@@ -77,9 +81,11 @@ fn build_package_command(
                 pkg.version.as_deref(),
                 options.chocolatey.clone(),
             ),
-            Operation::Upgrade => {
-                command_builder::build_choco_upgrade(&pkg.id, options.chocolatey.clone())
-            }
+            Operation::Upgrade => command_builder::build_choco_upgrade(
+                &pkg.id,
+                pkg.version.as_deref(),
+                options.chocolatey.clone(),
+            ),
             Operation::Remove => {
                 command_builder::build_choco_uninstall(&pkg.id, options.chocolatey.clone())
             }

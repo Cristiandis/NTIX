@@ -16,6 +16,7 @@ use crate::models::{
     package_manager::PackageManager,
     package_spec::PackageSpec,
     state::State,
+    version_pattern,
 };
 use crate::package_manager::{
     command_builder, command_runner::CommandRunner, package_manager_detector, probes::Probes,
@@ -82,6 +83,49 @@ pub async fn compute_diff(
 
     let views = manager_views(config, &validation, &installed_pkgs, state);
 
+    let cmd: &dyn CommandRunner = probes.runner.unwrap_or(&ProcessCommandRunner);
+    let mut pattern_versions: HashMap<String, String> = HashMap::new();
+    for view in &views {
+        if !view.enabled || !package_manager_detector::supports_version_patterns(view.manager) {
+            continue;
+        }
+        for pkg in view.configured {
+            let Some(pattern) = pkg.version.as_deref() else {
+                continue;
+            };
+            if !version_pattern::is_pattern(pattern) {
+                continue;
+            }
+            let manager = view.manager;
+            if !version_pattern::is_valid_pattern(pattern) {
+                result.warnings.push(format!(
+                    "Invalid {manager} version pattern for {}: {pattern}",
+                    pkg.id
+                ));
+                continue;
+            }
+            let key = format!("{manager}:{}", pkg.id.to_ascii_lowercase());
+            if pattern_versions.contains_key(&key) {
+                continue;
+            }
+            match package_manager_detector::latest_matching_version(manager, cmd, &pkg.id, pattern)
+                .await
+            {
+                Ok(Some(resolved)) => {
+                    pattern_versions.insert(key, resolved);
+                }
+                Ok(None) => result.warnings.push(format!(
+                    "No {manager} version of {} matches {pattern}",
+                    pkg.id
+                )),
+                Err(e) => result.warnings.push(format!(
+                    "Could not read {manager} versions for {}: {e}",
+                    pkg.id
+                )),
+            }
+        }
+    }
+
     progress.set_message("Checking for updates...");
     for view in &views {
         let upgradable = if upgrade_mode
@@ -93,7 +137,14 @@ pub async fn compute_diff(
             HashMap::new()
         };
 
-        classify_packages(&mut result, view, &upgradable, adopt_mode);
+        classify_packages(
+            &mut result,
+            view,
+            &upgradable,
+            &pattern_versions,
+            adopt_mode,
+            upgrade_mode,
+        );
     }
 
     if !probes.skip_package_validation {
@@ -191,7 +242,9 @@ fn classify_packages(
     result: &mut DiffResult,
     view: &ManagerView<'_>,
     upgradable: &HashMap<String, UpgradeInfo>,
+    pattern_versions: &HashMap<String, String>,
     adopt_mode: bool,
+    upgrade_mode: bool,
 ) {
     if !view.enabled {
         return;
@@ -209,6 +262,40 @@ fn classify_packages(
         let in_state = state_version.is_some();
 
         if let Some(pkg_version) = &pkg.version {
+            if package_manager_detector::supports_version_patterns(view.manager)
+                && version_pattern::is_pattern(pkg_version)
+            {
+                let key = format!("{}:{}", view.manager, pkg.id.to_ascii_lowercase());
+                let Some(resolved) = pattern_versions.get(&key) else {
+                    continue;
+                };
+                let installed_matches = installed_version
+                    .is_some_and(|v| version_pattern::version_matches(pkg_version, v));
+                let state_matches =
+                    state_version.is_some_and(|v| version_pattern::version_matches(pkg_version, v));
+                if in_state && state_matches && is_installed && installed_matches {
+                    let installed_version =
+                        installed_version.expect("is_installed implies an entry");
+                    if upgrade_mode
+                        && version_pattern::compare_versions(resolved, installed_version)
+                            == std::cmp::Ordering::Greater
+                    {
+                        spec.version = Some(resolved.clone());
+                        result.to_upgrade.push(spec);
+                    } else {
+                        result.to_skip.push(spec);
+                    }
+                } else if is_installed && adopt_mode && installed_matches && !in_state {
+                    let installed_version =
+                        installed_version.expect("is_installed implies an entry");
+                    spec.version = Some(installed_version.clone());
+                    result.to_adopt.push(spec);
+                } else {
+                    spec.version = Some(resolved.clone());
+                    result.to_install.push(spec);
+                }
+                continue;
+            }
             if let Some(state_version) = state_version {
                 if !state_version.eq_ignore_ascii_case(pkg_version) {
                     result.to_install.push(spec);

@@ -198,14 +198,27 @@ fn build_choco_upgrade_with_yes() {
         yes: true,
         ..Default::default()
     };
-    let cmd = command_builder::build_choco_upgrade("nodejs", opts).unwrap();
+    let cmd = command_builder::build_choco_upgrade("nodejs", None, opts).unwrap();
     assert_eq!(cmd, "choco upgrade nodejs -y");
 }
 
 #[test]
 fn build_choco_upgrade_basic() {
-    let cmd = command_builder::build_choco_upgrade("nodejs", ChocoOptions::default()).unwrap();
+    let cmd =
+        command_builder::build_choco_upgrade("nodejs", None, ChocoOptions::default()).unwrap();
     assert_eq!(cmd, "choco upgrade nodejs");
+}
+
+#[test]
+fn build_choco_upgrade_with_version() {
+    let cmd =
+        command_builder::build_choco_upgrade("nodejs", Some("20.0.0"), ChocoOptions::default())
+            .unwrap();
+    assert_eq!(cmd, "choco upgrade nodejs --version 20.0.0");
+    assert!(
+        command_builder::build_choco_upgrade("nodejs", Some("18.*"), ChocoOptions::default())
+            .is_err()
+    );
 }
 
 #[test]
@@ -214,7 +227,7 @@ fn build_choco_upgrade_with_force() {
         force: true,
         ..Default::default()
     };
-    let cmd = command_builder::build_choco_upgrade("nodejs", opts).unwrap();
+    let cmd = command_builder::build_choco_upgrade("nodejs", None, opts).unwrap();
     assert!(cmd.contains("--force"));
 }
 
@@ -224,7 +237,7 @@ fn build_choco_upgrade_with_pre() {
         pre: true,
         ..Default::default()
     };
-    let cmd = command_builder::build_choco_upgrade("nodejs", opts).unwrap();
+    let cmd = command_builder::build_choco_upgrade("nodejs", None, opts).unwrap();
     assert!(cmd.contains("--pre"));
 }
 
@@ -300,6 +313,15 @@ fn build_scoop_uninstall_global() {
 fn build_choco_search_includes_limit_output() {
     let cmd = command_builder::build_choco_search("7zip").unwrap();
     assert_eq!(cmd, "choco search 7zip --limit-output");
+}
+
+#[test]
+fn build_choco_search_all_versions_command() {
+    let cmd = command_builder::build_choco_search_all_versions("7zip").unwrap();
+    assert_eq!(
+        cmd,
+        "choco search 7zip --exact --all-versions --limit-output"
+    );
 }
 
 #[test]
@@ -380,6 +402,30 @@ fn validate_id_special_chars_throws() {
 #[test]
 fn validate_id_pipe_chars_throws() {
     assert!(command_builder::validate_id("pkg|cat /etc/passwd").is_err());
+}
+
+#[test]
+fn build_winget_upgrade_with_and_without_version() {
+    let opts = WingetOptions {
+        accept_agreement: true,
+        ..Default::default()
+    };
+    let plain = command_builder::build_winget_upgrade("nodejs", None, opts).unwrap();
+    assert_eq!(
+        plain,
+        "winget upgrade --id nodejs --exact --accept-source-agreements --accept-package-agreements"
+    );
+    let pinned = command_builder::build_winget_upgrade("nodejs", Some("18.2.5"), opts).unwrap();
+    assert!(pinned.contains("--version 18.2.5"), "got: {pinned}");
+    assert!(command_builder::build_winget_upgrade("nodejs", Some("18.*"), opts).is_err());
+}
+
+#[test]
+fn build_winget_show_versions_command() {
+    let cmd = command_builder::build_winget_show_versions("mpkg").unwrap();
+    assert!(cmd.starts_with("winget show --id mpkg --exact"));
+    assert!(cmd.contains("--versions"));
+    assert!(cmd.contains("--accept-source-agreements"));
 }
 
 #[test]

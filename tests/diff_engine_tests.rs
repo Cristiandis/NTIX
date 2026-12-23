@@ -252,6 +252,206 @@ async fn compute_diff_with_mock_winget_manager_uses_injected_manager() {
     assert_eq!(diff.to_upgrade[0].version, Some("2.0".to_string()));
 }
 
+fn winget_show_versions(id: &str, versions: &[&str]) -> String {
+    let mut out = format!(
+        "Found {id} [{id}]\nFound {} versions available:\n",
+        versions.len()
+    );
+    for version in versions {
+        out.push_str(version);
+        out.push('\n');
+    }
+    out
+}
+
+#[tokio::test]
+async fn compute_diff_winget_pattern_installed_matches_to_skip() {
+    let mut runner = MockCommandRunner::new();
+    runner.output_responses.insert(
+        "winget show --id mpkg".to_string(),
+        winget_show_versions("mpkg", &["18.0.0", "18.2.5", "19.1.0"]),
+    );
+    let mut installed = InstalledPackages::default();
+    installed
+        .winget
+        .insert("mpkg".to_string(), "18.0.0".to_string());
+
+    let mut config = winget_enabled();
+    config.winget_packages = vec![pkg_entry("mpkg", Some("18.*"))];
+    let mut state = State::default();
+    state
+        .winget
+        .insert("mpkg".to_string(), "18.0.0".to_string());
+
+    let diff = diff_with(
+        &config,
+        &state,
+        Some(&installed),
+        Some(&runner),
+        false,
+        false,
+        false,
+    )
+    .await;
+
+    assert_eq!(diff.to_skip.len(), 1);
+    assert_eq!(diff.to_skip[0].version, Some("18.*".to_string()));
+    assert!(diff.to_install.is_empty());
+    assert!(diff.to_upgrade.is_empty());
+}
+
+#[tokio::test]
+async fn compute_diff_winget_pattern_upgrade_picks_highest_match() {
+    let mut runner = MockCommandRunner::new();
+    runner.output_responses.insert(
+        "winget show --id mpkg".to_string(),
+        winget_show_versions("mpkg", &["18.0.0", "18.2.5", "19.1.0"]),
+    );
+    let mut installed = InstalledPackages::default();
+    installed
+        .winget
+        .insert("mpkg".to_string(), "18.0.0".to_string());
+
+    let mut config = winget_enabled();
+    config.winget_packages = vec![pkg_entry("mpkg", Some("18.*"))];
+    let mut state = State::default();
+    state
+        .winget
+        .insert("mpkg".to_string(), "18.0.0".to_string());
+
+    let diff = diff_with(
+        &config,
+        &state,
+        Some(&installed),
+        Some(&runner),
+        false,
+        true,
+        false,
+    )
+    .await;
+
+    assert_eq!(diff.to_upgrade.len(), 1);
+    assert_eq!(diff.to_upgrade[0].version, Some("18.2.5".to_string()));
+}
+
+#[tokio::test]
+async fn compute_diff_winget_pattern_installed_outside_pattern_to_install() {
+    let mut runner = MockCommandRunner::new();
+    runner.output_responses.insert(
+        "winget show --id mpkg".to_string(),
+        winget_show_versions("mpkg", &["17.9.0", "18.0.3", "18.1.0"]),
+    );
+    let mut installed = InstalledPackages::default();
+    installed
+        .winget
+        .insert("mpkg".to_string(), "17.9.0".to_string());
+
+    let mut config = winget_enabled();
+    config.winget_packages = vec![pkg_entry("mpkg", Some("18.0.*"))];
+    let mut state = State::default();
+    state
+        .winget
+        .insert("mpkg".to_string(), "17.9.0".to_string());
+
+    let diff = diff_with(
+        &config,
+        &state,
+        Some(&installed),
+        Some(&runner),
+        false,
+        false,
+        false,
+    )
+    .await;
+
+    assert_eq!(diff.to_install.len(), 1);
+    assert_eq!(diff.to_install[0].version, Some("18.0.3".to_string()));
+}
+
+#[tokio::test]
+async fn compute_diff_winget_pattern_without_match_warns_and_skips() {
+    let mut runner = MockCommandRunner::new();
+    runner.output_responses.insert(
+        "winget show --id mpkg".to_string(),
+        winget_show_versions("mpkg", &["19.1.0"]),
+    );
+
+    let mut config = winget_enabled();
+    config.winget_packages = vec![pkg_entry("mpkg", Some("18.*"))];
+    let state = State::default();
+
+    let diff = diff_with(&config, &state, None, Some(&runner), false, false, false).await;
+
+    assert!(diff.to_install.is_empty());
+    assert!(
+        diff.warnings
+            .iter()
+            .any(|w| w.contains("No winget version of mpkg matches 18.*")),
+        "got: {:?}",
+        diff.warnings
+    );
+}
+
+#[tokio::test]
+async fn compute_diff_winget_invalid_pattern_warns_and_skips() {
+    let runner = MockCommandRunner::new();
+    let mut config = winget_enabled();
+    config.winget_packages = vec![pkg_entry("mpkg", Some("18**"))];
+    let state = State::default();
+
+    let diff = diff_with(&config, &state, None, Some(&runner), false, false, false).await;
+
+    assert!(diff.to_install.is_empty());
+    assert!(
+        diff.warnings
+            .iter()
+            .any(|w| w.contains("Invalid winget version pattern")),
+        "got: {:?}",
+        diff.warnings
+    );
+}
+
+#[tokio::test]
+async fn compute_diff_chocolatey_pattern_upgrade_picks_highest_match() {
+    let mut runner = MockCommandRunner::new();
+    runner.output_responses.insert(
+        "choco search mpkg --exact --all-versions".to_string(),
+        "mpkg|18.0.0\nmpkg|18.2.5\nmpkg|19.1.0\n".to_string(),
+    );
+    let mut installed = InstalledPackages::default();
+    installed
+        .chocolatey
+        .insert("mpkg".to_string(), "18.0.0".to_string());
+
+    let mut config = ntix_config(
+        WingetOptions::default(),
+        ChocoOptions {
+            enable: true,
+            ..Default::default()
+        },
+        ScoopOptions::default(),
+    );
+    config.choco_packages = vec![pkg_entry("mpkg", Some("18.*"))];
+    let mut state = State::default();
+    state
+        .chocolatey
+        .insert("mpkg".to_string(), "18.0.0".to_string());
+
+    let diff = diff_with(
+        &config,
+        &state,
+        Some(&installed),
+        Some(&runner),
+        false,
+        true,
+        false,
+    )
+    .await;
+
+    assert_eq!(diff.to_upgrade.len(), 1);
+    assert_eq!(diff.to_upgrade[0].version, Some("18.2.5".to_string()));
+}
+
 #[tokio::test]
 async fn compute_diff_chocolatey_pinned_version_in_state_and_not_in_state() {
     let mut installed = InstalledPackages::default();

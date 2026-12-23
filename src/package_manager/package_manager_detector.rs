@@ -131,6 +131,26 @@ pub async fn get_installed_packages(runner: Option<&dyn CommandRunner>) -> Insta
     result
 }
 
+pub fn supports_version_patterns(manager: PackageManager) -> bool {
+    matches!(manager, PackageManager::Winget | PackageManager::Chocolatey)
+}
+
+pub async fn latest_matching_version(
+    manager: PackageManager,
+    runner: &dyn CommandRunner,
+    id: &str,
+    pattern: &str,
+) -> Result<Option<String>, String> {
+    match manager {
+        PackageManager::Winget => winget_ops::latest_matching_version(runner, id, pattern).await,
+        PackageManager::Chocolatey => choco_ops::latest_matching_version(runner, id, pattern).await,
+        PackageManager::Scoop => Err(format!(
+            "{} does not support version patterns",
+            manager.display_name()
+        )),
+    }
+}
+
 /// Returns the upgradable packages reported by `manager`; a failed winget
 /// query degrades to an empty list.
 pub async fn get_upgradable_packages(

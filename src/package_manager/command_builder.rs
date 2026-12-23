@@ -123,10 +123,15 @@ pub fn build_scoop_install(
 
 pub fn build_choco_upgrade(
     id: &str,
+    version: Option<&str>,
     opts: ChocoOptions,
 ) -> Result<String, Box<dyn std::error::Error>> {
     validate_id(id)?;
     let mut cmd = format!("choco upgrade {id}");
+    if let Some(v) = version {
+        validate_id(v)?;
+        cmd += format!(" --version {v}").as_str();
+    }
     if opts.yes {
         cmd += " -y";
     };
@@ -184,6 +189,13 @@ pub fn build_scoop_uninstall(
 pub fn build_choco_search(id: &str) -> Result<String, Box<dyn std::error::Error>> {
     validate_id(id)?;
     Ok(format!("choco search {id} --limit-output"))
+}
+
+pub fn build_choco_search_all_versions(id: &str) -> Result<String, Box<dyn std::error::Error>> {
+    validate_id(id)?;
+    Ok(format!(
+        "choco search {id} --exact --all-versions --limit-output"
+    ))
 }
 
 pub fn build_scoop_info(id: &str) -> Result<String, Box<dyn std::error::Error>> {
@@ -293,10 +305,15 @@ pub fn build_winget_install(
 
 pub fn build_winget_upgrade(
     id: &str,
+    version: Option<&str>,
     opts: WingetOptions,
 ) -> Result<String, Box<dyn std::error::Error>> {
     validate_id(id)?;
     let mut cmd = format!("winget upgrade --id {id} --exact");
+    if let Some(v) = version {
+        validate_id(v)?;
+        cmd += format!(" --version {v}").as_str();
+    }
     cmd += winget_agreements(&opts);
     cmd += &winget_flags(&opts);
     Ok(cmd)
@@ -317,6 +334,13 @@ pub fn build_winget_uninstall(
 
 pub fn build_winget_list() -> String {
     "winget list --accept-source-agreements".to_string()
+}
+
+pub fn build_winget_show_versions(id: &str) -> Result<String, Box<dyn std::error::Error>> {
+    validate_id(id)?;
+    Ok(format!(
+        "winget show --id {id} --exact --accept-source-agreements --versions"
+    ))
 }
 
 pub fn build_winget_search(id: &str) -> Result<String, Box<dyn std::error::Error>> {
