@@ -61,6 +61,9 @@ pub fn parse_feature_states(output: &str) -> HashMap<String, bool> {
             continue;
         }
         let state = state.trim().to_ascii_lowercase();
+        if state.is_empty() {
+            continue;
+        }
         let enabled = state == "enabled" || state == "enablepending";
         states.insert(name.to_ascii_lowercase(), enabled);
     }

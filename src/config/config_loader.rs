@@ -167,7 +167,12 @@ pub fn load_from_string(
             root_table.set("pkgs", &tables.pkgs)?;
         }
         root_table.set("configFiles", &tables.config_files)?;
-        root_table.set("windowsFeatures", &tables.windows_features)?;
+        match root_table.get::<Value>("windowsFeatures")? {
+            Value::Nil | Value::Table(_) => {
+                root_table.set("windowsFeatures", &tables.windows_features)?;
+            }
+            _ => {}
+        }
     }
 
     let config = parse_config(first_result, config_path.clone())?;
