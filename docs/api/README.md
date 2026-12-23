@@ -17,11 +17,11 @@ Key dependencies: `mlua` (embedded Lua 5.4), `tokio`, `clap`, `serde` / `serde_j
 | Module | Purpose |
 |--------|---------|
 | `ntix_rs::config` | Lua config file loading |
-| `ntix_rs::models` | Data models, options, and config structs |
+| `ntix_rs::models` | Data models, options, config structs, Windows feature aliases, and version patterns (`version_pattern`) |
 | `ntix_rs::diff` | Diff computation (desired vs current state) |
-| `ntix_rs::execution` | Package install/upgrade/remove execution |
+| `ntix_rs::execution` | Package install/upgrade/remove, Windows feature, and config-file execution |
 | `ntix_rs::state_management` | State file persistence |
-| `ntix_rs::package_manager` | Per-manager operations (`winget_ops`, `choco_ops`, `scoop_ops`), command building, table parsing, detection, and probe injection (`probes::Probes`) |
+| `ntix_rs::package_manager` | Per-manager operations (`winget_ops`, `choco_ops`, `scoop_ops`), Windows features (`windows_features`), command building, table parsing, detection, and probe injection (`probes::Probes`) |
 | `ntix_rs::lock` | Concurrent execution locking |
 | `ntix_rs::paths` | Default paths (`%LOCALAPPDATA%/ntix`) |
 | `ntix_rs::process_helper` | Admin / token membership checks |
@@ -31,10 +31,11 @@ Key dependencies: `mlua` (embedded Lua 5.4), `tokio`, `clap`, `serde` / `serde_j
 
 | Type | Description |
 |------|-------------|
-| `NTIXConfig` | Parsed config (options + package lists + config files + import tree) |
+| `NTIXConfig` | Parsed config (options + package lists + config files + Windows features + import tree) |
 | `NTIXOptions` | Per-manager behavior options |
-| `State` | Current tracked packages, scoop buckets, config files |
-| `DiffResult` | Computed actions (install/upgrade/remove/adopt/untracked/config files/warnings) |
+| `State` | Current tracked packages, scoop buckets, config files, Windows features |
+| `DiffResult` | Computed actions (install/upgrade/remove/adopt/untracked/config files/Windows features/warnings) |
+| `WindowsFeatureEntry` | A Windows optional feature declaration (`name`, `enabled`) |
 | `InstalledPackages` | Packages found on the system (per-manager maps) |
 | `PackageManager` | Typed manager identifier (`Winget`, `Chocolatey`, `Scoop`) |
 | `ValidationResult` | Manager capability check shared by diff and apply |

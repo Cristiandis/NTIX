@@ -38,7 +38,7 @@ Or run the built binary directly:
 cargo test
 ```
 
-The test suite has 225 tests covering config loading, diff computation, execution, state management, locking, command building, package manager detection, table parsing, and the real `cmd.exe` command runner.
+The test suite covers config loading, diff computation, execution, state management, locking, command building, package manager detection, Windows optional features, version patterns, table parsing, and the real `cmd.exe` command runner.
 
 ### Project structure
 
@@ -48,12 +48,12 @@ NTIX/
 │   ├── main.rs                 CLI entry point (clap subcommands, version in help)
 │   ├── commands.rs             CLI command handlers and diff rendering
 │   ├── lib.rs                  Crate root, public modules
-│   ├── config/                 Lua config loading (mlua), incl. config files
-│   ├── diff/                   Diff computation (packages + config files)
-│   ├── execution/              Package execution and config-file application
+│   ├── config/                 Lua config loading (mlua), incl. config files and Windows features
+│   ├── diff/                   Diff computation (packages + config files + Windows features)
+│   ├── execution/              Package execution, Windows feature changes, and config-file application
 │   ├── lock/                   File locking
-│   ├── models/                 Data models, options, and config structs
-│   ├── package_manager/        Per-manager ops (winget/choco/scoop), command building, table parsing, detection, probe injection (probes.rs)
+│   ├── models/                 Data models, options, config structs, version patterns
+│   ├── package_manager/        Per-manager ops (winget/choco/scoop), Windows features, command building, table parsing, detection, probe injection (probes.rs)
 │   ├── state_management/       State persistence
 │   ├── paths.rs                Default paths
 │   ├── process_helper.rs       Admin / token membership checks

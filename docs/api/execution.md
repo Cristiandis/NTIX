@@ -57,12 +57,13 @@ pub async fn apply_diff(
 
 1. Reports manager-validation warnings that are not already in `diff.warnings` through `output.error`, so a warning is never printed twice
 2. Ensures scoop buckets are added and orphaned buckets removed (if scoop is enabled). Bucket commands run silently - only the progress line and any failure line are shown
-3. Installs packages (`to_install`)
-4. Upgrades packages (`to_upgrade`)
-5. Removes orphans (`to_remove`)
-6. Adopts packages (`to_adopt`) - state only, no install
-7. Applies `configFiles` (`to_create` and `to_update` are copied from src to dest; orphans are dropped from tracking without touching disk) - only when `apply_config` is true
-8. Saves state after each successful operation and after the adopt/config-file phases
+3. Enables and disables Windows features (`features_to_enable`, `features_to_disable`) with `-NoRestart`, adds matching features (`features_to_track`) to state, and removes orphaned feature tracking (`features_no_longer_managed`) when the feature is not still tracked as enabled. A failed disable keeps the feature in state so a later run retries it
+4. Installs packages (`to_install`)
+5. Upgrades packages (`to_upgrade`), passing the planned version to winget and Chocolatey upgrades
+6. Removes orphans (`to_remove`)
+7. Adopts packages (`to_adopt`) - state only, no install
+8. Applies `configFiles` (`to_create` and `to_update` are copied from src to dest; orphans are dropped from tracking without touching disk) - only when `apply_config` is true
+9. Saves state after each successful operation and after the feature, adopt, and config-file phases
 
 Install and upgrade operations are skipped when the manager is not both enabled in options and detected by validation. Removals are not gated here: `diff.to_remove` is already restricted to detected managers by `compute_diff`. If `stop_on_failure` is true, execution halts on the first failed operation.
 

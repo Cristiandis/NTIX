@@ -25,5 +25,5 @@ import("packages/winget.lua")
 import({ "./base.lua", "../../packages/scoop.lua" })
 ```
 
-Paths are relative to the importing file.
+Paths are relative to the importing file. Imported files merge `options` tables deeply, deduplicate package arrays by ID (last import wins), and merge `configFiles` and `windowsFeatures` tables.
 

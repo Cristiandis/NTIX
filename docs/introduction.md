@@ -14,7 +14,8 @@ NTIX unifies them under one config:
 * **Config file management** lets you manage dotfiles and app settings declaratively
 * **Diff preview** shows exactly what will change before you commit
 * **State tracking** remembers what NTIX installed so it can clean up orphans
-* **Pinned versions** keep critical packages at specific versions
+* **Pinned versions and patterns** keep packages at an exact version, or match a version prefix like `18.*`
+* **Windows optional features** enable or disable built-in Windows features from the same config
 * **Environment switching** lets you have different configs for work, personal, and CI
 
 ### How it works
@@ -30,8 +31,8 @@ flowchart LR
     E --> H[state.json]
 ```
 
-1. **ConfigLoader** reads your Lua config and parses options, packages, and config files
-2. **DiffEngine** compares your config against the current state (installed packages + NTIX state file), including config-file actions
+1. **ConfigLoader** reads your Lua config and parses options, packages, config files, and Windows optional features
+2. **DiffEngine** compares your config against the current state (installed packages + NTIX state file), including config-file and Windows feature actions
 3. **ExecutionEngine** applies the diff - installing, upgrading, or removing packages, and creating or updating config files
 4. **StateService** persists what was done so the next run knows what NTIX manages
 

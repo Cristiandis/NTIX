@@ -20,7 +20,7 @@ If no path is provided, NTIX uses `~/ntix/config.lua` (creating it on first run)
 | `--adopt`       | `-a`  | Show packages that would be adopted into state   |
 | `--apply-configs`| `-c`  | Show `configFiles` actions (new / update / orphan) |
 
-By default, `diff` does **not** check for upgrades - it only shows installs, removals, and packages already at the desired version. Pass `-u` to include upgrade detection.
+By default, `diff` does **not** check for upgrades - it only shows installs, removals, and packages already at the desired version. Pass `-u` to include upgrade detection, including version pattern packages that have a higher matching version available.
 
 ### Output
 
@@ -36,6 +36,9 @@ NTIX renders a tree with section headers, color-coded by action.
 | **Already managed** | `✓` | Dim | Packages at the correct version |
 | **Buckets to add** | `↑` | Green | Scoop buckets to add (only when scoop is enabled and installed) |
 | **Buckets to remove** | `↓` | Red | Scoop buckets to remove |
+| **Features to enable** | `↑` | Green | Configured Windows features to enable |
+| **Features to disable** | `↓` | Red | Configured Windows features to disable, plus tracked features removed from config |
+| **Features to track** | `✓` | Yellow | Configured features that match Windows but are not yet in state (applied as state only) |
 | **Orphans** | `✗` | Red | Orphaned packages to clean up |
 | **Config files** | `⚑` | White | Managed files: `[new]` green, `[update]` yellow, `[orphan]` red (only with `-c`) |
 

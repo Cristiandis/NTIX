@@ -106,6 +106,8 @@ NTIX will install all listed packages and create a state file to track what it m
 ### What's next?
 
 * Pin specific versions to keep critical packages stable
+* Match version prefixes like `18.*` or `YY*` with version patterns
 * Manage config files (dotfiles, settings) with `configFiles`
+* Enable or disable Windows optional features with `windowsFeatures`
 * Set up multiple environments for work and personal use
 * Learn about the diff output colors and sections

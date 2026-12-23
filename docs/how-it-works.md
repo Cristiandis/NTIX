@@ -18,6 +18,7 @@ flowchart LR
         E --> F[winget]
         E --> G[chocolatey]
         E --> H[scoop]
+        E --> K[Windows features]
     end
     subgraph State
         E --> I[StateService]
@@ -27,13 +28,14 @@ flowchart LR
 
 ### ConfigLoader
 
-Reads a Lua script and evaluates it using [mlua](https://github.com/mlua-rs/mlua) with an embedded Lua 5.4 runtime. The config file must return a table with `options` and `pkgs` keys.
+Reads a Lua script and evaluates it using [mlua](https://github.com/mlua-rs/mlua) with an embedded Lua 5.4 runtime. The config file must return a table with `options` and `pkgs` keys. Optional `configFiles` and `windowsFeatures` tables are parsed when present.
 
 The loader supports:
 
 * `import()` - include other Lua files, with automatic merging and deduplication
 * Relative path resolution - imports are resolved relative to the importing file
-* Deep merging - options tables are merged recursively; package arrays are deduplicated by ID (last wins)
+* Deep merging - options tables are merged recursively; package arrays are deduplicated by ID (last wins); `configFiles` and `windowsFeatures` tables are merged
+* Windows feature aliases - `windowsFeatures` keys are resolved to full DISM names, and invalid values, duplicate features, or bad names are config errors
 
 ### DiffEngine
 
@@ -49,8 +51,14 @@ Compares the desired state (config) against the current state (installed package
 | `to_remove` | Packages tracked by NTIX but no longer in config (orphans) |
 | `buckets_to_add` | Scoop buckets configured but not present on the system |
 | `buckets_to_remove` | Scoop buckets tracked by NTIX but no longer configured |
+| `features_to_enable` | Configured Windows features currently disabled on the system |
+| `features_to_disable` | Configured Windows features currently enabled, plus tracked enabled features removed from config |
+| `features_to_track` | Configured features that match the system but are not in state yet |
+| `features_no_longer_managed` | Features tracked in state but no longer in config |
 
-Config-file actions (`config_files_to_create`, `config_files_to_update`, `config_files_no_longer_managed`) are computed separately, only when the caller opts in with `-c`/`--apply-configs`.
+Config-file actions (`config_files_to_create`, `config_files_to_update`, `config_files_no_longer_managed`) are computed separately, only when the caller opts in with `-c`/`--apply-configs`. Windows feature actions are always computed by `compute_diff`.
+
+Version pattern versions (a trailing `*`, like `18.*` or `YY*`) are resolved before package classification for enabled winget and Chocolatey managers: NTIX queries available versions, keeps the highest matching one, and writes that exact version into the diff. Invalid patterns or packages with no matching version produce warnings and are skipped.
 
 In addition, `warnings` collects non-fatal notes such as a manager being enabled but not installed, or a package that could not be verified.
 
@@ -69,7 +77,8 @@ NTIX tracks what it manages in a JSON state file at `%LOCALAPPDATA%/ntix/state.j
   "chocolatey": { "ripgrep": "latest" },
   "scoop": { "fd": "latest", "bat": "latest" },
   "scoopBuckets": { "main": null },
-  "configFiles": { "C:/Users/you/.gitconfig": "9f86d081884c7d65..." }
+  "configFiles": { "C:/Users/you/.gitconfig": "9f86d081884c7d65..." },
+  "windowsFeatures": { "TelnetClient": true }
 }
 ```
 
@@ -78,6 +87,7 @@ NTIX tracks what it manages in a JSON state file at `%LOCALAPPDATA%/ntix/state.j
 * **Retry logic** - file writes retry (with linear backoff) up to 3 times on failure
 * **Scoop buckets** - buckets added by NTIX are recorded under `scoopBuckets`
 * **Config files** - managed files are recorded under `configFiles`, keyed by destination path and valued by content hash
+* **Windows features** - managed features are recorded under `windowsFeatures`, keyed by full DISM name and valued by whether NTIX set them enabled
 
 ### Lock File
 

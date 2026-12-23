@@ -20,10 +20,12 @@ NTIX State:
   scoop: fd (latest)
   config files:
     C:/Users/you/AppData/Roaming/app/settings.toml (a1b2c3d4)
+  windows features:
+    TelnetClient (enabled)
 ```
 
 ### State file
 
 Stored at `%LOCALAPPDATA%/ntix/state.json`.
 
-Tracks package ID and version per manager, plus managed config files (by hash). Used to detect orphans, version drift, and avoid re-installing managed packages.
+Tracks package ID and version per manager, managed config files (by hash), and Windows features (full DISM name and whether NTIX set them enabled or disabled). Used to detect orphans, version drift, and avoid re-installing managed packages.

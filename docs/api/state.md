@@ -24,5 +24,5 @@ The retry count (`MAX_RETRIES = 3`) is private; `save_state_to` always retries u
 - **Atomic writes**: writes to a `.tmp` file, then renames it to the target
 - **Retry**: up to 3 attempts with linear backoff (`50ms * attempt`)
 - **Stale cleanup**: removes leftover `.tmp` files before loading
-- **Serialization**: `serde_json` with camelCase field names (`scoopBuckets`, `configFiles`)
-- **Format version**: a loaded state with `version < 2` is upgraded to `2` in memory; current version is `2` (added `configFiles` tracking, which deserializes as empty when absent)
+- **Serialization**: `serde_json` with camelCase field names (`scoopBuckets`, `configFiles`, `windowsFeatures`)
+- **Format version**: a loaded state with `version < 2` is upgraded to `2` in memory; current version is `2`. Older state files without `configFiles` or `windowsFeatures` load with empty maps for those fields.

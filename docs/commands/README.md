@@ -12,7 +12,7 @@ All commands take a config file path as their primary argument:
 ntix <command> <config-path> [options]
 ```
 
-Print the version with `ntix --version` (or `-V`); the version is also shown in the header of `ntix --help`.
+Print the version with `ntix --version` (or `-V`); the version is also shown in the header of `ntix --help`. Commands manage packages across winget, Chocolatey, and Scoop, plus optional config files and Windows optional features.
 
 ### Global behavior
 

@@ -68,6 +68,17 @@ pub async fn package_exists(
     id: &str,
 ) -> Result<bool, Box<dyn Error + Send + Sync>>;
 
+pub async fn get_available_versions(
+    runner: &dyn CommandRunner,
+    id: &str,
+) -> Result<Vec<String>, Box<dyn Error + Send + Sync>>;
+
+pub async fn latest_matching_version(
+    runner: &dyn CommandRunner,
+    id: &str,
+    pattern: &str,
+) -> Result<Option<String>, String>;
+
 pub async fn is_installed(runner: &dyn CommandRunner) -> bool;
 
 pub async fn ensure_installed(runner: &dyn CommandRunner);
@@ -75,6 +86,8 @@ pub async fn ensure_installed(runner: &dyn CommandRunner);
 
 - `get_installed_packages` / `get_upgradable_packages` parse the column-aligned `winget list --accept-source-agreements` output.
 - `package_exists` runs a `winget search --id <id> --exact` and reports whether the package is present.
+- `get_available_versions` runs `winget show --id <id> --exact --versions` and parses the version lines; an empty result is an error.
+- `latest_matching_version` returns the highest available version that matches a version pattern.
 - `is_installed` returns whether winget is on PATH.
 - `ensure_installed` auto-installs winget (App Installer) when it is missing and enabled.
 
@@ -93,9 +106,22 @@ pub async fn package_exists(
     runner: &dyn CommandRunner,
     id: &str,
 ) -> Result<Option<bool>, Box<dyn Error + Send + Sync>>;
+
+pub async fn get_available_versions(
+    runner: &dyn CommandRunner,
+    id: &str,
+) -> Result<Vec<String>, Box<dyn Error + Send + Sync>>;
+
+pub async fn latest_matching_version(
+    runner: &dyn CommandRunner,
+    id: &str,
+    pattern: &str,
+) -> Result<Option<String>, String>;
 ```
 
 `package_exists` returns a tri-state: `Some(true)` when the package is found, `Some(false)` when `choco search --limit-output` unambiguously reports it absent, and `None` when the query output is inconclusive (a failed or unexpected response).
+
+`get_available_versions` runs `choco search <id> --exact --all-versions --limit-output`, keeps only lines whose ID matches, and extracts the versions; an empty result is an error. `latest_matching_version` returns the highest version that matches a version pattern.
 
 #### `scoop_ops`
 
@@ -169,6 +195,15 @@ pub async fn validate_packages_exist(
     ids: &[String],
     runner: Option<&dyn CommandRunner>,
 ) -> HashMap<String, Option<bool>>;
+
+pub fn supports_version_patterns(manager: PackageManager) -> bool;
+
+pub async fn latest_matching_version(
+    manager: PackageManager,
+    runner: &dyn CommandRunner,
+    id: &str,
+    pattern: &str,
+) -> Result<Option<String>, String>;
 ```
 
 - `validate_managers` uses injected `presence` when given; otherwise it detects each manager. Only winget is auto-installed (when enabled but missing), after which it is re-detected.
@@ -176,6 +211,8 @@ pub async fn validate_packages_exist(
 - `get_installed_packages` queries all three managers concurrently and merges the results; a failed manager logs a diagnostic and contributes nothing.
 - `get_upgradable_packages` dispatches on the manager; a failed winget query degrades to an empty map.
 - `validate_packages_exist` checks each ID concurrently and maps it to `Some(true)` (found), `Some(false)` (definitively absent), or `None` (could not verify).
+- `supports_version_patterns` is true for winget and Chocolatey, false for Scoop.
+- `latest_matching_version` dispatches to the manager's version query; Scoop returns an error.
 
 `ValidationResult` (in `models::manager_validation`) carries the outcome:
 
@@ -202,15 +239,17 @@ impl ValidationResult {
 command_builder::validate_id(id)                          // Result<(), Box<dyn Error>>
 command_builder::validate_url(url)                        // Result<(), Box<dyn Error>>
 command_builder::build_winget_install(id, version, opts)
-command_builder::build_winget_upgrade(id, opts)
+command_builder::build_winget_upgrade(id, version, opts)
 command_builder::build_winget_uninstall(id, opts)
 command_builder::build_winget_list()
 command_builder::build_winget_search(id)
+command_builder::build_winget_show_versions(id)
 command_builder::build_winget_version()
 command_builder::build_choco_install(id, version, opts)
-command_builder::build_choco_upgrade(id, opts)
+command_builder::build_choco_upgrade(id, version, opts)
 command_builder::build_choco_uninstall(id, opts)
 command_builder::build_choco_search(id)
+command_builder::build_choco_search_all_versions(id)
 command_builder::build_choco_version()
 command_builder::build_choco_list_installed()
 command_builder::build_choco_outdated()
@@ -228,6 +267,27 @@ command_builder::build_powershell_install_winget()
 ```
 
 `validate_id` rejects empty IDs and any ID containing characters outside `[a-zA-Z0-9._\-/]`, guarding against shell injection. `validate_url` rejects empty URLs, URLs starting with `-` (option injection), and any URL containing characters outside `[a-zA-Z0-9._~/@:?\-]` (blocking spaces, `&`, `|`, quotes, `%`). Builders that interpolate a user-supplied ID, version, or bucket URL call them first.
+
+### Windows features
+
+`package_manager::windows_features` builds PowerShell commands and parses feature states for Windows optional features.
+
+```rust
+pub fn validate_feature_name(name: &str) -> Result<(), Box<dyn Error>>;
+pub fn build_get_feature_states() -> String;
+pub fn build_enable_feature(name: &str) -> Result<String, Box<dyn Error>>;
+pub fn build_disable_feature(name: &str) -> Result<String, Box<dyn Error>>;
+pub fn parse_feature_states(output: &str) -> HashMap<String, bool>;
+pub async fn get_feature_states(
+    runner: &dyn CommandRunner,
+) -> Result<HashMap<String, bool>, String>;
+```
+
+- `validate_feature_name` requires `[A-Za-z0-9][A-Za-z0-9._-]*`, since names are interpolated into a PowerShell command string.
+- `build_enable_feature` / `build_disable_feature` build `powershell.exe -NoProfile -NonInteractive -Command "Enable-WindowsOptionalFeature ... -All -NoRestart"` and `Disable-WindowsOptionalFeature ... -NoRestart` commands.
+- `build_get_feature_states` queries `Get-WindowsOptionalFeature -Online` and prints `FeatureName|State` lines.
+- `parse_feature_states` returns lowercase feature names mapped to `true` for `Enabled` and `EnablePending`, and `false` for other non-empty states. Lines with no separator, an empty name, or an empty state are skipped.
+- `get_feature_states` runs the query and returns an error when no states are parsed.
 
 ### Table Parsing
 

@@ -55,6 +55,30 @@ return {
 | Destination | Must be an absolute path; use `/` (Lua treats `\` as an escape sequence). A relative destination is a load error |
 | Source | Resolved relative to the config file's directory; must exist at load time (otherwise a load error) |
 
+### Windows features contract
+
+An optional `windowsFeatures` table maps a feature alias or full DISM name to `true` (enable) or `false` (disable).
+
+```lua
+return {
+    options = {},
+    pkgs = {},
+    windowsFeatures = {
+        hyperv = true,
+        ["OpenSSH.Server"] = false
+    }
+}
+```
+
+| Rule | Behavior |
+|------|----------|
+| Keys | Case-insensitive aliases (from `FEATURE_ALIASES` in `models::windows_feature`), or full DISM feature names |
+| Multi-feature aliases | `wsl`, `nfs`, and `powershell2` map to more than one feature; all are added |
+| Values | Must be `true` or `false`; anything else is a load error |
+| Duplicates | Two keys that resolve to the same feature (including aliases in different case) are a load error |
+| Names | Validated as `[A-Za-z0-9][A-Za-z0-9._-]*`; invalid names are a load error |
+| Merging | Merged across `import()` calls like `configFiles` |
+
 ### Built-in Lua Function: import()
 
 ```lua
@@ -62,7 +86,7 @@ import("shared/packages.lua")
 import({ "./base.lua", "../../packages/scoop.lua" })
 ```
 
-`import()` accepts either a single path string or an array of path strings. Paths are resolved relative to the importing file. Nested `import()` calls work while an imported script runs. Package arrays are deduplicated by ID (last wins); options tables are deep-merged; `configFiles` maps are merged the same way.
+`import()` accepts either a single path string or an array of path strings. Paths are resolved relative to the importing file. Nested `import()` calls work while an imported script runs. Package arrays are deduplicated by ID (last wins); options tables are deep-merged; `configFiles` and `windowsFeatures` maps are merged the same way.
 
 ### Errors
 
@@ -72,3 +96,4 @@ import({ "./base.lua", "../../packages/scoop.lua" })
 - Missing top-level `options` or `pkgs` table
 - Import file not found (referenced from config)
 - `configFiles` destination not absolute, or source file missing
+- `windowsFeatures` not a table, non-boolean value, invalid feature name, or two entries setting the same feature
