@@ -4,13 +4,10 @@ use regex::Regex;
 
 use crate::models::installed_packages::UpgradeInfo;
 use crate::package_manager::command_builder;
-use crate::package_manager::command_runner::CommandRunner;
+use crate::package_manager::command_runner::{CommandRunner, command_produces_output};
 
 pub async fn is_installed(runner: &dyn CommandRunner) -> bool {
-    !runner
-        .run_output(&command_builder::build_choco_version(), true)
-        .await
-        .is_empty()
+    command_produces_output(runner, &command_builder::build_choco_version()).await
 }
 
 pub async fn get_installed_packages(

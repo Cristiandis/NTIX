@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::models::installed_packages::UpgradeInfo;
 use crate::package_manager::command_builder;
-use crate::package_manager::command_runner::CommandRunner;
+use crate::package_manager::command_runner::{CommandRunner, command_produces_output};
 use crate::package_manager::table_parser::parse_table;
 
 struct WingetPackageEntry {
@@ -97,10 +97,7 @@ pub async fn package_exists(
 }
 
 pub async fn is_installed(runner: &dyn CommandRunner) -> bool {
-    let output = runner
-        .run_output(&command_builder::build_winget_version(), true)
-        .await;
-    !output.is_empty()
+    command_produces_output(runner, &command_builder::build_winget_version()).await
 }
 
 pub async fn ensure_installed(runner: &dyn CommandRunner) {

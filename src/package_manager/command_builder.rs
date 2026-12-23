@@ -257,13 +257,14 @@ pub fn build_scoop_bucket_remove(name: &str) -> Result<String, Box<dyn std::erro
 }
 
 fn winget_flags(opts: &WingetOptions) -> String {
+    let mut flags = String::new();
     if opts.silent {
-        " --silent".to_string()
-    } else if opts.disable_interactivity {
-        " --disable-interactivity".to_string()
-    } else {
-        String::new()
+        flags += " --silent";
     }
+    if opts.disable_interactivity {
+        flags += " --disable-interactivity";
+    }
+    flags
 }
 
 fn winget_agreements(opts: &WingetOptions) -> &'static str {

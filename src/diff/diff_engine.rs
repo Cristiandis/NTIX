@@ -19,7 +19,7 @@ use crate::models::{
 };
 use crate::package_manager::{
     command_builder, command_runner::CommandRunner, package_manager_detector, probes::Probes,
-    process_command_runner::ProcessCommandRunner,
+    process_command_runner::ProcessCommandRunner, windows_features,
 };
 
 /// Everything `compute_diff` needs about one manager, assembled once so the
@@ -122,6 +122,9 @@ pub async fn compute_diff(
         .await;
     }
 
+    progress.set_message("Checking Windows features...");
+    compute_features_diff(&mut result, config, state, probes.runner).await;
+
     Ok(result)
 }
 
@@ -184,7 +187,6 @@ fn ci_lookup<'a, V>(map: &'a HashMap<String, V>, key: &str) -> Option<&'a V> {
         .map(|(_, v)| v)
 }
 
-/// Classifies every configured package of one manager into the diff lists.
 fn classify_packages(
     result: &mut DiffResult,
     view: &ManagerView<'_>,
@@ -227,7 +229,6 @@ fn classify_packages(
                 result.to_install.push(spec);
             }
         } else {
-            // Any installed version satisfies an unpinned entry.
             if is_installed {
                 if let Some(upgrade) = ci_lookup(upgradable, &pkg.id) {
                     spec.version = Some(upgrade.available_version.clone());
@@ -316,6 +317,67 @@ async fn validate_package_availability(
             result
                 .to_install
                 .retain(|p| !(p.source == *manager && invalid_ids.contains(&p.id)));
+        }
+    }
+}
+
+/// Classifies the configured Windows optional features against the live system
+/// state, and records tracked features that are no longer configured.
+async fn compute_features_diff(
+    result: &mut DiffResult,
+    config: &NTIXConfig,
+    state: &State,
+    runner: Option<&dyn CommandRunner>,
+) {
+    let configured_lower: HashSet<String> = config
+        .windows_features
+        .iter()
+        .map(|entry| entry.name.to_ascii_lowercase())
+        .collect();
+
+    for (name, enabled) in &state.windows_features {
+        if !configured_lower.contains(&name.to_ascii_lowercase()) {
+            result.features_no_longer_managed.push(name.clone());
+            if *enabled {
+                result.features_to_disable.push(name.clone());
+            }
+        }
+    }
+
+    if config.windows_features.is_empty() {
+        return;
+    }
+
+    let cmd: &dyn CommandRunner = runner.unwrap_or(&ProcessCommandRunner);
+    let states = match windows_features::get_feature_states(cmd).await {
+        Ok(states) => states,
+        Err(message) => {
+            result.warnings.push(message);
+            return;
+        }
+    };
+
+    for entry in &config.windows_features {
+        let lower = entry.name.to_ascii_lowercase();
+        match states.get(&lower) {
+            Some(&current) => {
+                if entry.enabled && !current {
+                    result.features_to_enable.push(entry.name.clone());
+                } else if !entry.enabled && current {
+                    result.features_to_disable.push(entry.name.clone());
+                } else if !state
+                    .windows_features
+                    .keys()
+                    .any(|key| key.eq_ignore_ascii_case(&entry.name))
+                {
+                    result
+                        .features_to_track
+                        .push((entry.name.clone(), entry.enabled));
+                }
+            }
+            None => result
+                .warnings
+                .push(format!("Windows feature not found: {}", entry.name)),
         }
     }
 }

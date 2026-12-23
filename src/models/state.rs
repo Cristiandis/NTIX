@@ -14,6 +14,8 @@ pub struct State {
     pub scoop_buckets: HashMap<String, Option<String>>,
     #[serde(default)]
     pub config_files: HashMap<String, String>,
+    #[serde(default)]
+    pub windows_features: HashMap<String, bool>,
 }
 
 impl Default for State {
@@ -25,6 +27,7 @@ impl Default for State {
             scoop: HashMap::new(),
             scoop_buckets: HashMap::new(),
             config_files: HashMap::new(),
+            windows_features: HashMap::new(),
         }
     }
 }

@@ -19,6 +19,15 @@ pub struct DiffResult {
     pub config_files_to_update: Vec<ConfigFileEntry>,
     /// Dest paths still tracked in state but no longer present in the config.
     pub config_files_no_longer_managed: Vec<String>,
+    /// Full DISM names of Windows features to enable.
+    pub features_to_enable: Vec<String>,
+    /// Full DISM names of Windows features to disable.
+    pub features_to_disable: Vec<String>,
+    /// Features still tracked in state but no longer present in the config.
+    pub features_no_longer_managed: Vec<String>,
+    /// Configured features that match the live system state but are not yet
+    /// tracked in state. Applied by adding them to state only.
+    pub features_to_track: Vec<(String, bool)>,
     pub warnings: Vec<String>,
     /// Result of the single capability-detection pass for apply/diff runs.
     pub manager_validation: ValidationResult,
@@ -35,5 +44,9 @@ impl DiffResult {
             && self.config_files_to_create.is_empty()
             && self.config_files_to_update.is_empty()
             && self.config_files_no_longer_managed.is_empty()
+            && self.features_to_enable.is_empty()
+            && self.features_to_disable.is_empty()
+            && self.features_no_longer_managed.is_empty()
+            && self.features_to_track.is_empty()
     }
 }

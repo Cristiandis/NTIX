@@ -98,21 +98,28 @@ pub fn collect_warnings(config: &NTIXConfig, validation: &ValidationResult) -> V
     warnings
 }
 
+pub async fn get_installed_packages_for(
+    manager: PackageManager,
+    runner: &dyn CommandRunner,
+) -> Result<HashMap<String, String>, Box<dyn std::error::Error + Send + Sync>> {
+    match manager {
+        PackageManager::Winget => winget_ops::get_installed_packages(runner).await,
+        PackageManager::Chocolatey => choco_ops::get_installed_packages(runner).await,
+        PackageManager::Scoop => scoop_ops::get_installed_packages(runner).await,
+    }
+}
+
 pub async fn get_installed_packages(runner: Option<&dyn CommandRunner>) -> InstalledPackages {
     let cmd: &dyn CommandRunner = runner.unwrap_or(&ProcessCommandRunner);
 
-    let (winget, choco, scoop) = tokio::join!(
-        winget_ops::get_installed_packages(cmd),
-        choco_ops::get_installed_packages(cmd),
-        scoop_ops::get_installed_packages(cmd)
-    );
+    let outcomes =
+        join_all(PackageManager::ALL.iter().map(|manager| async move {
+            (*manager, get_installed_packages_for(*manager, cmd).await)
+        }))
+        .await;
 
     let mut result = InstalledPackages::default();
-    for (manager, outcome) in [
-        (PackageManager::Winget, winget),
-        (PackageManager::Chocolatey, choco),
-        (PackageManager::Scoop, scoop),
-    ] {
+    for (manager, outcome) in outcomes {
         match outcome {
             Ok(packages) => {
                 result.packages_mut(manager).extend(packages);

@@ -1,4 +1,4 @@
-use ntix_rs::models::options::{ChocoOptions, ScoopOptions};
+use ntix_rs::models::options::{ChocoOptions, ScoopOptions, WingetOptions};
 use ntix_rs::package_manager::command_builder;
 
 #[test]
@@ -380,4 +380,16 @@ fn validate_id_special_chars_throws() {
 #[test]
 fn validate_id_pipe_chars_throws() {
     assert!(command_builder::validate_id("pkg|cat /etc/passwd").is_err());
+}
+
+#[test]
+fn build_winget_install_keeps_silent_and_disable_interactivity_together() {
+    let opts = WingetOptions {
+        silent: true,
+        disable_interactivity: true,
+        ..Default::default()
+    };
+    let cmd = command_builder::build_winget_install("nodejs", None, opts).unwrap();
+    assert!(cmd.contains("--silent"), "got: {cmd}");
+    assert!(cmd.contains("--disable-interactivity"), "got: {cmd}");
 }

@@ -10,6 +10,16 @@ use crate::package_manager::command_runner::{CommandRunner, LineCallback};
 
 pub struct ProcessCommandRunner;
 
+fn spawn_shell(command: &str) -> std::io::Result<tokio::process::Child> {
+    Command::new("cmd.exe")
+        .arg("/c")
+        .raw_arg(command)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
 #[async_trait]
 impl CommandRunner for ProcessCommandRunner {
     async fn run(
@@ -18,14 +28,7 @@ impl CommandRunner for ProcessCommandRunner {
         on_output: Option<LineCallback<'_>>,
         on_error: Option<LineCallback<'_>>,
     ) -> i32 {
-        let mut child = match Command::new("cmd.exe")
-            .arg("/c")
-            .raw_arg(command)
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
+        let mut child = match spawn_shell(command) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("[NTIX] Failed to spawn command '{command}': {e}");
@@ -48,14 +51,7 @@ impl CommandRunner for ProcessCommandRunner {
     }
 
     async fn run_output(&self, command: &str, combine_stderr: bool) -> String {
-        let mut child = match Command::new("cmd.exe")
-            .arg("/c")
-            .raw_arg(command)
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
+        let mut child = match spawn_shell(command) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("[NTIX] Failed to spawn command '{command}': {e}");
