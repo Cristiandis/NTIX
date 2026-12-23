@@ -21,7 +21,10 @@ pub fn is_valid_pattern(version: &str) -> bool {
 }
 
 fn pattern_regex(prefix: &str) -> Regex {
-    Regex::new(&format!(r"(?i)^{}", regex::escape(prefix))).unwrap()
+    match prefix.strip_suffix('.').filter(|base| !base.is_empty()) {
+        Some(base) => Regex::new(&format!(r"(?i)^{}(\.|$)", regex::escape(base))).unwrap(),
+        None => Regex::new(&format!(r"(?i)^{}", regex::escape(prefix))).unwrap(),
+    }
 }
 
 pub fn version_matches(pattern: &str, version: &str) -> bool {
